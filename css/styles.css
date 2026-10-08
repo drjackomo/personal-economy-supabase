@@ -4620,3 +4620,72 @@ button:disabled {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Cash layout: shared movement components, isolated table and modal sizing. */
+.contanti-page .dashboard-cards { margin-bottom: 14px; }
+.contanti-page .cash-output { overflow-x: auto; }
+/* Match the 14px row gap of .movimenti-table-column. */
+.contanti-page .movimenti-search-controls + .cash-output { margin-top: 14px; }
+.cash-table { width: 100%; min-width: 640px; }
+/* Shared owner palette for summary accents and table chips. */
+.contanti-page [data-owner="jack"] {
+  --summary-accent: #829b87;
+  --summary-glow: rgba(130, 155, 135, 0.12);
+  --cash-card-tint: #f7faf7;
+  --cash-chip-tint: #e0e9df;
+  --cash-chip-border: #bdcebc;
+  --cash-chip-text: #435d48;
+}
+.contanti-page [data-owner="erica"] {
+  --summary-accent: #c785a0;
+  --summary-glow: rgba(199, 133, 160, 0.12);
+  --cash-card-tint: #fff9fb;
+  --cash-chip-tint: #f6e3eb;
+  --cash-chip-border: #eac7d6;
+  --cash-chip-text: #85445f;
+}
+.contanti-page [data-owner="simone"] {
+  --summary-accent: #73a8ca;
+  --summary-glow: rgba(115, 168, 202, 0.12);
+  --cash-card-tint: #f7fbfe;
+  --cash-chip-tint: #e0eef7;
+  --cash-chip-border: #bed9ea;
+  --cash-chip-text: #365f7b;
+}
+.contanti-page .cash-owner-card { background: var(--cash-card-tint); }
+.cash-table .cash-owner-chip {
+  background: var(--cash-chip-tint);
+  border-color: var(--cash-chip-border);
+  color: var(--cash-chip-text);
+}
+.cash-table th:nth-child(4), .cash-table td:nth-child(4) { text-align: right; }
+.cash-table th:last-child, .cash-table td:last-child { text-align: center; }
+.cash-table .cash-description { white-space: normal; overflow-wrap: anywhere; min-width: 160px; max-width: 560px; }
+#cash-modal .modal-card, #cash-delete-modal .modal-card { max-height: calc(100dvh - 48px); overflow-y: auto; }
+#cash-delete-description { overflow-wrap: anywhere; margin-bottom: 16px; }
+.contanti-page [hidden] { display: none; }
+@media (max-width: 600px) {
+  #cash-modal .modal-card, #cash-delete-modal .modal-card { max-height: calc(100dvh - 24px); padding: 18px; }
+  #cash-modal .modal-actions { flex-wrap: wrap; }
+}
+
+/* One compact control row, using the shared movement pagination spacing. */
+.cash-controls-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.cash-controls-right .movement-select { width: auto; max-width: 100%; }
+.cash-controls-right #cash-new { display: inline-flex; align-items: center; }
+.cash-controls-right .movimenti-pagination-controls { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .cash-controls-right { gap: 8px; }
+}
+
+/* Match the shared movement grid gap below the table as well. */
+.contanti-page .cash-pagination-bottom { margin-top: 14px; }

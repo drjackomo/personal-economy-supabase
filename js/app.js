@@ -749,6 +749,7 @@ async function initAuthenticatedApp(user) {
 
   await loadNavbar();
   if (tagsPageRoot) initTagsPage();
+  if (document.getElementById("contanti-page")) initContantiPage(supabaseClient);
   addAuthLogoutToNavbar(user);
 
   if (loadButton && statusElement && outputElement) {

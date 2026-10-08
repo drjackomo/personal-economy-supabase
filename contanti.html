@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <title>Contanti - Personal Economy</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="css/styles.css?v=20261005-cash-jack-sage-10">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/feather-icons"></script>
+  <script src="js/contanti.js?v=20261005-cash-zero-8" defer></script>
+  <script src="js/app.js?v=20261005-cash-1" defer></script>
+</head>
+<body>
+  <div id="navbar-root"></div>
+  <main id="contanti-page" class="app movimenti-page contanti-page">
+    <div class="summary-column dashboard-cards" aria-label="Riepilogo complessivo contanti" aria-live="polite">
+<article class="summary-card cash-owner-card" data-owner="jack"><h2>JACK</h2><div class="summary-row"><span>Entrate</span><strong id="cash-jack-income" class="summary-income">—</strong></div><div class="summary-row"><span>Uscite</span><strong id="cash-jack-expense" class="summary-expense">—</strong></div><div class="summary-row"><span>Consuntivo</span><strong id="cash-jack-net" class="summary-value">—</strong></div></article>
+<article class="summary-card cash-owner-card" data-owner="erica"><h2>ERICA</h2><div class="summary-row"><span>Entrate</span><strong id="cash-erica-income" class="summary-income">—</strong></div><div class="summary-row"><span>Uscite</span><strong id="cash-erica-expense" class="summary-expense">—</strong></div><div class="summary-row"><span>Consuntivo</span><strong id="cash-erica-net" class="summary-value">—</strong></div></article>
+<article class="summary-card cash-owner-card" data-owner="simone"><h2>SIMONE</h2><div class="summary-row"><span>Entrate</span><strong id="cash-simone-income" class="summary-income">—</strong></div><div class="summary-row"><span>Uscite</span><strong id="cash-simone-expense" class="summary-expense">—</strong></div><div class="summary-row"><span>Consuntivo</span><strong id="cash-simone-net" class="summary-value">—</strong></div></article>
+<article class="summary-card summary-card-year-total movimenti-search-summary"><h2>TOTALE</h2><div class="summary-row"><span>Entrate</span><strong id="cash-totale-income" class="summary-income">—</strong></div><div class="summary-row"><span>Uscite</span><strong id="cash-totale-expense" class="summary-expense">—</strong></div><div class="summary-row"><span>Consuntivo</span><strong id="cash-totale-net" class="summary-value">—</strong></div></article>
+    </div>
+    <button id="cash-retry" class="secondary-action" type="button" hidden>Riprova caricamento</button>
+    <div id="cash-status" class="movimenti-page-message" role="status" aria-live="polite"></div>
+    <div class="movimenti-search-controls cash-controls">
+      <select id="cash-page-size" class="movement-select movimenti-page-size" aria-label="Righe per pagina"><option>10</option><option>15</option><option>25</option><option selected>50</option><option value="all">Tutti</option></select>
+      <div class="cash-controls-right">
+        <select id="cash-owner-filter" class="movement-select" aria-label="Filtra per intestatario"><option value="all">Tutti</option><option value="jack">Jack</option><option value="erica">Erica</option><option value="simone">Simone</option></select>
+        <button id="cash-new" class="primary-action" type="button" disabled>+ Nuovo movimento</button>
+      <nav class="movimenti-month-nav movimenti-pagination-controls" aria-label="Paginazione contanti">
+        <button id="cash-previous" class="movimenti-month-nav-button" type="button" aria-label="Pagina precedente" disabled><i data-feather="chevron-left"></i></button>
+        <span id="cash-page-label" class="movement-tags-status" aria-live="polite"></span>
+        <button id="cash-next" class="movimenti-month-nav-button" type="button" aria-label="Pagina successiva" disabled><i data-feather="chevron-right"></i></button>
+      </nav>
+      </div>
+    </div>
+    <div class="output-container movimenti-output cash-output"><table class="transactions-table cash-table"><thead><tr><th>Data</th><th>Descrizione</th><th>Intestatario</th><th>Movimento</th><th>Azioni</th></tr></thead><tbody id="cash-rows"><tr><td colspan="5">Caricamento contanti...</td></tr></tbody></table></div>
+    <nav class="movimenti-month-nav movimenti-pagination-controls cash-pagination-bottom" aria-label="Paginazione contanti inferiore">
+      <button id="cash-previous-bottom" class="movimenti-month-nav-button" type="button" aria-label="Pagina precedente" disabled><i data-feather="chevron-left" aria-hidden="true"></i></button>
+      <span id="cash-page-label-bottom" class="movement-tags-status" aria-live="polite"></span>
+      <button id="cash-next-bottom" class="movimenti-month-nav-button" type="button" aria-label="Pagina successiva" disabled><i data-feather="chevron-right" aria-hidden="true"></i></button>
+    </nav>
+  </main>
+  <div id="cash-modal" class="modal-overlay" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cash-modal-title">
+      <div class="modal-header"><div><h2 id="cash-modal-title">Nuovo movimento</h2><p>Gestione movimenti contanti</p></div><button class="modal-close" data-cash-close type="button" aria-label="Chiudi">×</button></div>
+      <form id="cash-form" class="movement-form">
+        <label>
+          <span>Data</span>
+          <input name="date" type="date" required>
+        </label>
+        <label>
+          <span>Descrizione</span>
+          <input name="description" type="text" placeholder="Descrizione movimento" required>
+        </label>
+        <label>
+          <span>Importo</span>
+          <input name="amount" type="text" inputmode="decimal" placeholder="0,00" required>
+        </label>
+        <label>
+          <span>Intestatario</span>
+          <select name="owner">
+            <option value="jack">Jack</option>
+            <option value="erica">Erica</option>
+            <option value="simone">Simone</option>
+          </select>
+        </label>
+        <div class="movement-options-row">
+          <div class="switch-group">
+            <span class="switch-label left">Uscita</span>
+            <label class="switch">
+              <input id="cash-direction" name="direction" type="checkbox" role="switch" aria-label="Entrata (attivo) o Uscita (disattivo)">
+              <span class="slider"></span>
+            </label>
+            <span class="switch-label right">Entrata</span>
+          </div>
+        </div>
+        <div id="cash-form-error" class="modal-error" role="alert"></div>
+        <div class="modal-actions"><button class="secondary-action" data-cash-close type="button">Annulla</button><button id="cash-save" class="primary-action" type="submit">Salva movimento</button></div>
+      </form>
+    </div>
+  </div>
+  <div id="cash-delete-modal" class="modal-overlay" aria-hidden="true">
+    <div class="modal-card delete-modal-card" role="dialog" aria-modal="true" aria-labelledby="cash-delete-title">
+      <div class="modal-header"><div><h2 id="cash-delete-title">Elimina movimento</h2><p>Confermi l’eliminazione di questo movimento contanti?</p></div><button class="modal-close" data-cash-close type="button" aria-label="Chiudi">×</button></div>
+      <p id="cash-delete-description"></p><div id="cash-delete-error" class="modal-error" role="alert"></div>
+      <div class="modal-actions"><button class="secondary-action" data-cash-close type="button">Annulla</button><button id="cash-delete-confirm" class="danger-action" type="button">Elimina</button></div>
+    </div>
+  </div>
+</body>
+</html>
