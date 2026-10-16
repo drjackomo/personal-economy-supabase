@@ -1122,6 +1122,41 @@ button:disabled {
   background: #fff7ed;
 }
 
+.dashboard-page .dashboard-card-cash {
+  --dashboard-accent: #7c3aed;
+  --dashboard-glow: rgba(124, 58, 237, 0.13);
+  background: #f5f3ff;
+}
+
+/* Fit the five cards to available content width, including narrow containers. */
+.dashboard-page #dashboard-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+
+.dashboard-page #dashboard-cards .dashboard-card {
+  min-width: 0;
+}
+
+.dashboard-page #dashboard-cards .dashboard-card-header {
+  flex-wrap: wrap;
+}
+
+.dashboard-page #dashboard-cards .dashboard-card-split strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-page .dashboard-cash-status {
+  color: #991b1b;
+  font-size: 13px;
+  line-height: 1.4;
+  margin-top: 12px;
+}
+
+.dashboard-page .dashboard-cash-status:empty {
+  display: none;
+}
+
 .dashboard-card-header {
   display: flex;
   gap: 12px;

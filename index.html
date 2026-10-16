@@ -6,9 +6,10 @@
     <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
     <title>Personal Economy - Supabase Test</title>
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-    <link rel="stylesheet" href="css/styles.css?v=20261003-search-integrated-cleanup-1">
+    <link rel="stylesheet" href="css/styles.css?v=20261012-dashboard-cash-1">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="js/app.js?v=20261003-search-integrated-cleanup-1" defer></script>
+    <script src="js/contanti.js?v=20261005-cash-zero-8" defer></script>
+    <script src="js/app.js?v=20261012-dashboard-cash-1" defer></script>
   </head>
   <body>
     <div id="navbar-root"></div>
@@ -81,6 +82,19 @@
               <strong id="dashboard-revolut-deposit">Carico...</strong>
             </div>
           </div>
+        </article>
+        <article class="dashboard-card dashboard-card-cash" aria-busy="true">
+          <div class="dashboard-card-header">
+            <h2>Contanti</h2>
+            <span id="dashboard-cash-date" class="dashboard-card-date" title="Data dell’ultimo movimento, non dell’ultima modifica">—</span>
+          </div>
+          <div id="dashboard-cash-value" class="dashboard-card-value">Carico...</div>
+          <div class="dashboard-card-splits">
+            <div class="dashboard-card-split"><span>Jack</span><strong id="dashboard-cash-jack">Carico...</strong></div>
+            <div class="dashboard-card-split"><span>Erica</span><strong id="dashboard-cash-erica">Carico...</strong></div>
+            <div class="dashboard-card-split"><span>Simone</span><strong id="dashboard-cash-simone">Carico...</strong></div>
+          </div>
+          <div id="dashboard-cash-status" class="dashboard-cash-status" role="status" aria-live="polite"></div>
         </article>
       </section>
 

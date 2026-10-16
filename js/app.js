@@ -1160,7 +1160,41 @@ async function fetchDashboardRevolut() {
   return data?.[0] ?? null;
 }
 
+function setDashboardCashValues(value) {
+  ["value", "jack", "erica", "simone"].forEach((key) => setDashboardText(`dashboard-cash-${key}`, value));
+}
+
+async function loadDashboardCash() {
+  const card = document.querySelector(".dashboard-page .dashboard-card-cash");
+  if (!card) return;
+
+  card.setAttribute("aria-busy", "true");
+  setDashboardCashValues("Carico...");
+  setDashboardText("dashboard-cash-date", "—");
+  setDashboardText("dashboard-cash-status", "");
+
+  try {
+    if (!supabaseClient) throw new Error("Client Supabase non disponibile.");
+    const rows = await fetchCashRows(supabaseClient);
+    const totals = cashTotals(rows);
+    setDashboardText("dashboard-cash-value", formatEuro(totals.totale.net / 100));
+    for (const owner of ["jack", "erica", "simone"]) {
+      setDashboardText(`dashboard-cash-${owner}`, formatEuro(totals[owner].net / 100));
+    }
+    setDashboardText("dashboard-cash-date", formatDashboardDate(rows[0]?.date));
+  } catch (error) {
+    console.error("Errore caricamento contanti Dashboard:", error);
+    setDashboardCashValues("—");
+    setDashboardText("dashboard-cash-date", "—");
+    setDashboardText("dashboard-cash-status", "Impossibile caricare i contanti. Ricarica la pagina per riprovare.");
+  } finally {
+    card.setAttribute("aria-busy", "false");
+  }
+}
+
 async function loadDashboard() {
+  // Cash handles its own loading and errors without joining the existing requests.
+  void loadDashboardCash();
   if (!supabaseClient) {
     setDashboardLoading();
     setDashboardError("Credenziali Supabase mancanti.");
