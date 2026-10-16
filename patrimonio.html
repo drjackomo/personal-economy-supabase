@@ -8,6 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
     <link rel="stylesheet" href="css/styles.css?v=20261003-search-integrated-cleanup-1">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/contanti.js?v=20261005-cash-zero-8" defer></script>
     <script src="js/app.js?v=20261003-search-integrated-cleanup-1" defer></script>
   </head>
   <body>
@@ -42,6 +43,7 @@
             </div>
           </div>
 
+          <div id="patrimonio-cash-status" class="chart-subtitle" role="status" aria-live="polite"></div>
           <div id="patrimonio-table-state" class="dashboard-chart-state is-visible" aria-live="polite">Caricamento patrimonio...</div>
 
           <div class="patrimonio-table-panel">
@@ -56,6 +58,7 @@
                     <th class="num">Portafoglio</th>
                     <th class="num">Fineco</th>
                     <th class="num">Revolut</th>
+                    <th class="num">CONTANTI</th>
                     <th class="num">Totale</th>
                     <th class="num">Δ vs prec</th>
                     <th class="num">% vs prec</th>

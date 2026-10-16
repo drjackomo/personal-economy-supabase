@@ -2699,7 +2699,7 @@ function appendPatrimonioMonthDivider(label) {
   const cell = document.createElement("td");
 
   row.className = "dossier-month-divider-row";
-  cell.colSpan = 9;
+  cell.colSpan = 10;
   cell.textContent = label;
   row.appendChild(cell);
   patrimonioTableBody.appendChild(row);
@@ -2796,7 +2796,7 @@ function appendPatrimonioDetailRow({
   const content = document.createElement("div");
 
   row.className = "patrimonio-detail-row";
-  cell.colSpan = 9;
+  cell.colSpan = 10;
   content.className = "patrimonio-detail-grid";
   content.appendChild(createPatrimonioDetailBlock("Portafoglio", portfolioJackValue, portfolioFigliValue, portfolioValue));
   content.appendChild(createPatrimonioDetailBlock("Fineco", finecoJack, finecoFigli, finecoTotal));
@@ -2960,9 +2960,9 @@ function renderPatrimonioCurrentMonth() {
     const finecoJack = checkingValue + portfolioJackValue;
     const finecoFigli = portfolioFigliValue;
     const finecoTotal = checkingValue + portfolioValue;
-    const patrimonyTotal = Number(point.patrimonyTotal ?? point.value);
+    const patrimonyTotal = point.cashUnavailable ? NaN : Number(point.patrimonyTotal ?? point.value);
     const previousPoint = rowIndex >= 0 ? rows[rowIndex + 1] : null;
-    const previousTotal = Number(previousPoint?.patrimonyTotal ?? previousPoint?.value);
+    const previousTotal = previousPoint?.cashUnavailable ? NaN : Number(previousPoint?.patrimonyTotal ?? previousPoint?.value);
 
     renderPatrimonioExpandCell(row, point);
     appendPatrimonioCell(row).textContent = formatPatrimonioDate(point.period);
@@ -2970,9 +2970,9 @@ function renderPatrimonioCurrentMonth() {
     renderPatrimonioMoneyCell(appendPatrimonioCell(row, "num"), portfolioValue);
     renderPatrimonioMoneyCell(appendPatrimonioCell(row, "num"), finecoTotal);
     renderPatrimonioMoneyCell(appendPatrimonioCell(row, "num"), revolutPersonalValue);
+    renderPatrimonioMoneyCell(appendPatrimonioCell(row, "num"), point.cashAvailable ? point.cashValue : NaN);
     renderPatrimonioMoneyCell(appendPatrimonioCell(row, "num"), patrimonyTotal);
-    renderPatrimonioDeltaCell(appendPatrimonioCell(row, "num"), patrimonyTotal, previousTotal);
-    renderPatrimonioPercentDeltaCell(appendPatrimonioCell(row, "num"), patrimonyTotal, previousTotal);
+    renderPatrimonioCashComparisons(row, point, previousPoint, patrimonyTotal, previousTotal);
 
     patrimonioTableBody.appendChild(row);
 
@@ -3049,6 +3049,38 @@ function initPatrimonioPeriodControls() {
   }
 }
 
+function buildPatrimonioCashRows(series, cashRows, today) {
+  const enriched = cashRows === null ? [] : buildDashboardCashWealthSeries(series, cashRows, today);
+  const byDate = new Map(enriched.map(point => [point.period, point]));
+  // Keep the original observations only; cash-only dates belong to the Dashboard.
+  return series.map(point => {
+    if (point.period < "2026-10-05") return point;
+    const updated = byDate.get(point.period);
+    if (updated?.cashAvailable) return updated;
+    return { ...point, cashUnavailable: true, cashAvailable: false, value: NaN, patrimonyTotal: NaN };
+  });
+}
+
+function renderPatrimonioCashComparisons(row, point, previousPoint, total, previousTotal) {
+  const deltaCell = appendPatrimonioCell(row, "num");
+  const percentCell = appendPatrimonioCell(row, "num");
+  const changedScope = previousPoint && Boolean(point.cashAvailable) !== Boolean(previousPoint.cashAvailable);
+  if (changedScope || point.cashUnavailable || previousPoint?.cashUnavailable) {
+    const explanation = point.cashUnavailable || previousPoint?.cashUnavailable
+      ? "Confronto non disponibile: dati contanti mancanti"
+      : "Confronto non disponibile: cambio di perimetro contanti";
+    for (const cell of [deltaCell, percentCell]) {
+      cell.textContent = "—";
+      cell.classList.add("value-neutral");
+      cell.title = explanation;
+      cell.setAttribute("aria-label", explanation);
+    }
+    return;
+  }
+  renderPatrimonioDeltaCell(deltaCell, total, previousTotal);
+  renderPatrimonioPercentDeltaCell(percentCell, total, previousTotal);
+}
+
 async function loadPatrimonioPage() {
   if (!supabaseClient) {
     if (patrimonioLayout) patrimonioLayout.hidden = false;
@@ -3062,8 +3094,24 @@ async function loadPatrimonioPage() {
   setPatrimonioTableState("Caricamento patrimonio...");
 
   try {
-    const series = await fetchDashboardWealthSeries();
-    renderPatrimonioTable(series);
+    const [series, cashResult] = await Promise.all([
+      fetchDashboardWealthSeries(),
+      fetchCashRows(supabaseClient).then(rows => ({ rows }), error => ({ error })),
+    ]);
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const cashStatus = document.getElementById("patrimonio-cash-status");
+    let rows;
+    try {
+      if (cashResult.error) throw cashResult.error;
+      rows = buildPatrimonioCashRows(series, cashResult.rows, today);
+      if (cashStatus) cashStatus.textContent = rows.some(point => point.cashUnavailable)
+        ? "Contanti non disponibili per alcune rilevazioni: totale e confronti non calcolabili."
+        : "";
+    } catch (error) {
+      rows = buildPatrimonioCashRows(series, null, today);
+      if (cashStatus) cashStatus.textContent = `Contanti non disponibili: ${error.message || error} Totali dal 05/10/2026 non calcolabili. Ricarica la pagina per riprovare.`;
+    }
+    renderPatrimonioTable(rows);
   } catch (error) {
     console.error("Errore caricamento patrimonio:", error);
     if (patrimonioLayout) patrimonioLayout.hidden = false;
@@ -3072,7 +3120,101 @@ async function loadPatrimonioPage() {
   }
 }
 
-function drawDashboardWealthChart(series) {
+// Dashboard-only enrichment: the shared Patrimonio data source stays unchanged.
+function buildDashboardCashWealthSeries(baseSeries, cashRows, today) {
+  const start = "2026-10-05";
+  if (!cashRows.length) throw new Error("Archivio contanti vuoto.");
+  const daily = new Map();
+  for (const row of cashRows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row.date)) ||
+        new Date(`${row.date}T12:00:00Z`).toISOString().slice(0, 10) !== row.date ||
+        row.amount === null || row.amount === "" || !Number.isFinite(Number(row.amount)) ||
+        !Object.hasOwn(CASH_OWNERS, row.owner)) throw new Error("Movimento contanti non valido.");
+    if (row.date > today) continue;
+    if (!daily.has(row.date)) daily.set(row.date, []);
+    daily.get(row.date).push(row);
+  }
+  if (!daily.size) throw new Error("Nessuna rilevazione contanti disponibile alla data odierna.");
+  const firstCashDate = [...daily.keys()].sort()[0];
+  const availableFrom = firstCashDate > start ? firstCashDate : start;
+  const bases = baseSeries.filter(p => p.source === "transactions_portfolio_snapshots_revolut_personal")
+    .slice().sort((a, b) => a.period.localeCompare(b.period));
+  const dates = [...new Set([...bases.map(p => p.period), ...daily.keys(), start])].sort();
+  const result = baseSeries.filter(p => p.period < start || p.period > today);
+  let index = 0, base = null, cents = 0;
+  for (const date of dates) {
+    if (daily.has(date)) cents += cashTotals(daily.get(date)).totale.net;
+    while (index < bases.length && bases[index].period <= date) base = bases[index++];
+    if (date < start || date > today || !base) continue;
+    if (date < availableFrom) {
+      const original = bases.find(p => p.period === date);
+      if (original) result.push(original);
+      continue;
+    }
+    const value = (Math.round(base.value * 100) + cents) / 100;
+    result.push({ ...base, period: date, filterPeriod: date.slice(0, 7),
+      year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)),
+      value, patrimonyTotal: value, cashValue: cents / 100,
+      cashAvailable: true, basePeriod: base.period });
+  }
+  return result.sort((a, b) => a.period.localeCompare(b.period));
+}
+
+function dashboardCashTooltipRows(point) {
+  const rows = buildDashboardPatrimonyTooltipRows(point);
+  if (rows && point.cashAvailable) rows.splice(rows.length - 1, 0,
+    { name: "Contanti", value: formatEuro(point.cashValue) });
+  return rows;
+}
+
+function dashboardCashTooltipExtra(point) {
+  const notes = point.note ? [`Nota: ${point.note}`] : [];
+  if (point.cashAvailable) {
+    notes.push("Contanti rilevati dal 05/10/2026: cambio di perimetro, non guadagno");
+    if (point.basePeriod !== point.period) notes.push(`Componenti bancarie e portafoglio: ultimo punto disponibile al ${point.basePeriod}`);
+  }
+  return notes.join(" · ");
+}
+
+function dashboardCashSegments(points, values) {
+  return [false, true].map(available => values.map((value, i) => Boolean(points[i].cashAvailable) === available ? value : null));
+}
+
+function dashboardCashMovingAverage(points, windowSize) {
+  const result = [];
+  let start = 0;
+  while (start < points.length) {
+    let end = start + 1;
+    while (end < points.length && Boolean(points[end].cashAvailable) === Boolean(points[start].cashAvailable)) end++;
+    result.push(...buildDashboardMovingAverage(points.slice(start, end).map(point => point.value), windowSize));
+    start = end;
+  }
+  return result;
+}
+
+function updateDashboardCashInsights(points, mode, comparisonPoints = points) {
+  updateDashboardPatrimonyInsights(points, mode);
+  const mixed = comparisonPoints.some(p => p.cashAvailable) && comparisonPoints.some(p => !p.cashAvailable);
+  const explanation = "Confronto non disponibile: cambio di perimetro contanti";
+  for (const id of ["patrimonyCagr", "patrimonyDd"]) {
+    const element = document.getElementById(id);
+    if (!element) continue;
+    element.title = mixed ? explanation : "";
+    if (mixed) { element.textContent = "—"; element.classList.remove("neg"); }
+  }
+  const mixedYears = new Set(comparisonPoints.filter(p => p.cashAvailable).map(p => String(p.period).slice(0, 4))
+    .filter(year => comparisonPoints.some(p => !p.cashAvailable && String(p.period).slice(0, 4) === year)));
+  const best = calcDashboardBestYear(points.filter(p => !mixedYears.has(String(p.period).slice(0, 4))));
+  const element = document.getElementById("patrimonyBest");
+  if (element && mixedYears.size) {
+    element.textContent = best ? `${best.year} (${formatDashboardPercent(best.pct)})` : "—";
+    element.title = "Esclusi gli anni che attraversano il cambio di perimetro contanti";
+  } else if (element) element.title = "";
+  const status = document.getElementById("patrimonyCashComparison");
+  if (status) status.textContent = mixed ? explanation : "";
+}
+
+function drawDashboardWealthChart(series, comparisonPoints = series) {
   if (!wealthTrendCanvas) return;
 
   if (wealthTrendChart) {
@@ -3081,29 +3223,30 @@ function drawDashboardWealthChart(series) {
 
   const labels = series.map((point) => point.period);
   const values = series.map((point) => point.value);
-  const notes = series.map((point) => point.note || "");
   const monthColor = "#4F7DF3";
   const yearColor = "#2FA36B";
   const isYearMode = patrimonyState.mode === "year";
   const lineColor = isYearMode ? yearColor : monthColor;
   const fillColor = isYearMode ? "rgba(47,163,107,0.12)" : "rgba(79,125,243,0.12)";
-  const chartSeries = [
-    {
-      key: "patrimony",
-      name: "Patrimonio",
-      values,
-      color: lineColor,
-      fillColor,
-      lineWidth: 2,
-    },
-  ];
+  const hasCash = series.some(point => point.cashAvailable);
+  const firstCash = series.findIndex(point => point.cashAvailable);
+  const chartSeries = (hasCash ? dashboardCashSegments(series, values) : [values]).map((segment, index) => {
+    const isolated = segment.filter(Number.isFinite).length === 1;
+    return {
+      key: `patrimony-${index}`, name: index ? "Patrimonio con contanti" : "Patrimonio",
+      values: segment, color: lineColor, fillColor, lineWidth: 2,
+      spanGaps: false,
+      pointRadii: series.map((point, i) => i === firstCash || isolated ? 3 : 0),
+    };
+  });
   const yRange = computeDashboardNiceRange(values, 0.15, 6);
 
   if (patrimonyState.trend) {
     chartSeries.push({
       key: "trend",
       name: "Trend",
-      values: buildDashboardMovingAverage(values, isYearMode ? 3 : 6),
+      values: dashboardCashMovingAverage(series, isYearMode ? 3 : 6),
+      spanGaps: false,
       color: isYearMode ? "#1B7F54" : "#2D4FB3",
       fillColor: "",
       lineWidth: 1.5,
@@ -3129,8 +3272,8 @@ function drawDashboardWealthChart(series) {
       }
       return formatDashboardPatrimonyTooltip(series[index], label);
     },
-    tooltipRows: (index) => buildDashboardPatrimonyTooltipRows(series[index]),
-    tooltipExtra: (index) => notes[index] ? `Nota: ${notes[index]}` : "",
+    tooltipRows: (index) => dashboardCashTooltipRows(series[index]),
+    tooltipExtra: (index) => dashboardCashTooltipExtra(series[index]),
     fill: true,
     pointRadius: 0,
     pointHoverRadius: 4,
@@ -3147,7 +3290,7 @@ function drawDashboardWealthChart(series) {
   wealthTrendCanvas.classList.remove("chart-fade");
   void wealthTrendCanvas.offsetWidth;
   wealthTrendCanvas.classList.add("chart-fade");
-  updateDashboardPatrimonyInsights(series, patrimonyState.mode);
+  updateDashboardCashInsights(series, patrimonyState.mode, comparisonPoints);
 }
 
 function refreshDashboardWealthTrend() {
@@ -3171,12 +3314,12 @@ function refreshDashboardWealthTrend() {
       wealthTrendChart = null;
     }
     if (wealthTrendLegend) wealthTrendLegend.innerHTML = "";
-    updateDashboardPatrimonyInsights([], patrimonyState.mode);
+    updateDashboardCashInsights([], patrimonyState.mode);
     return;
   }
 
   setWealthTrendState("");
-  drawDashboardWealthChart(chartPoints);
+  drawDashboardWealthChart(chartPoints, filteredPoints);
 }
 
 async function loadDashboardWealthTrend() {
@@ -3191,16 +3334,42 @@ async function loadDashboardWealthTrend() {
   hideWealthTrendTooltip();
 
   try {
+    const cashStatus = document.getElementById("patrimonyCashStatus");
+    if (cashStatus) cashStatus.textContent = "Caricamento rilevazioni contanti…";
+    // Resolve failures as data immediately, avoiding an unhandled rejection while the base loads.
+    const cashRequest = fetchCashRows(supabaseClient).then(rows => ({ rows }), error => ({ error }));
     wealthTrendSeries = await fetchDashboardWealthSeries();
 
     if (!wealthTrendSeries.length) {
+      if (cashStatus) cashStatus.textContent = "Contanti non inclusi: nessuna base patrimoniale disponibile.";
       setWealthTrendState("Nessun dato completo disponibile per il grafico.", "empty");
       return;
     }
 
     initPatrimonyState(wealthTrendSeries);
     refreshDashboardWealthTrend();
+    const baseSeries = wealthTrendSeries;
+    const initialEnd = patrimonyState.range.end;
+    const cashResult = await cashRequest;
+    try {
+      if (cashResult.error) throw cashResult.error;
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      wealthTrendSeries = buildDashboardCashWealthSeries(baseSeries, cashResult.rows, today);
+      // Extend automatic ranges to new cash-only dates; preserve user-entered ranges.
+      if (patrimonyState.range.preset !== "custom" && patrimonyState.range.end === initialEnd) {
+        applyPatrimonyPreset(patrimonyState.range.preset || "all");
+      }
+      if (cashStatus) cashStatus.textContent = !wealthTrendSeries.some(p => p.cashAvailable)
+        ? "Contanti non inclusi: nessuna base patrimoniale disponibile alla data delle rilevazioni."
+        : baseSeries.some(p => p.period > today)
+          ? "I punti futuri della serie originale sono conservati senza contanti." : "";
+    } catch (error) {
+      if (cashStatus) cashStatus.textContent = `Contanti non inclusi: ${error.message || error} Ricarica la pagina per riprovare.`;
+    }
+    refreshDashboardWealthTrend();
   } catch (error) {
+    const cashStatus = document.getElementById("patrimonyCashStatus");
+    if (cashStatus) cashStatus.textContent = "Contanti non inclusi: caricamento patrimonio non riuscito.";
     console.error("Errore caricamento andamento patrimonio:", error);
     setWealthTrendState(`Errore caricamento grafico: ${error.message || error}`, "error");
   }
