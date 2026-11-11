@@ -19,7 +19,7 @@ const context = vm.createContext({ document: { createElement: node },
   formatEuro: n => `${n} €`, formatDashboardSignedEuro: n => `+${n} €`, formatDossierPercent: n => `${n * 100}%`, getValueClass: () => 'value-positive' });
 vm.runInContext(readFileSync(new URL('../js/contanti.js', import.meta.url), 'utf8'), context);
 for (const name of ['buildDashboardCashWealthSeries', 'buildPatrimonioCashRows', 'normalizePatrimonioRows', 'appendPatrimonioCell', 'renderPatrimonioMoneyCell', 'formatPatrimonioDelta', 'renderPatrimonioDeltaCell', 'renderPatrimonioPercentDeltaCell', 'renderPatrimonioCashComparisons']) vm.runInContext(extract(name), context);
-const point = (date, value = 1000) => ({ period: date, value, patrimonyTotal: value, source: 'transactions_portfolio_snapshots_revolut_personal', checkingValue: 600, portfolioValue: 400, portfolioJackValue: 300, portfolioFigliValue: 100, revolutPersonalValue: 0 });
+const point = (date, value = 1000) => ({ period: date, value, patrimonyTotal: value, source: 'transactions_investments_snapshots_revolut_personal', checkingValue: 600, portfolioValue: 400, portfolioJackValue: 300, portfolioFigliValue: 100, revolutPersonalValue: 0 });
 const cash = (date, amount) => ({ date, amount, owner: 'jack' });
 test('HTML adds exactly one numeric column after Revolut and loads cash before app', () => {
   assert.match(html, /Revolut<\/th>\s*<th class="num">CONTANTI<\/th>\s*<th class="num">Totale/);

@@ -234,6 +234,7 @@ const adminPortfolioAssetIsinInput = document.getElementById("admin-portfolio-as
 const adminPortfolioAssetDossierSelect = document.getElementById("admin-portfolio-asset-dossier-id");
 const adminPortfolioAssetVisibleInput = document.getElementById("admin-portfolio-asset-visible");
 const adminPortfolioAssetIsClosedInput = document.getElementById("admin-portfolio-asset-is-closed");
+const adminPortfolioAssetClosedDateInput = document.getElementById("admin-portfolio-asset-closed-date");
 const adminPortfolioAssetNewButton = document.getElementById("admin-portfolio-asset-new");
 const adminPortfolioAssetDeleteButton = document.getElementById("admin-portfolio-asset-delete");
 const adminPortfolioAssetDeleteModal = document.getElementById("admin-portfolio-asset-delete-modal");
@@ -358,6 +359,7 @@ let investmentsViewState = {
 };
 let dossierPageState = {
   dossiers: [],
+  chartSnapshots: [],
   snapshots: [],
   basisEvents: [],
 };
@@ -1013,15 +1015,6 @@ function getMostRecentDate(firstDate, secondDate) {
   return new Date(firstDate) >= new Date(secondDate) ? firstDate : secondDate;
 }
 
-function sumDashboardRecords(records, predicate) {
-  return records.reduce((total, record) => {
-    if (!predicate(record)) return total;
-
-    const value = Number(record.snapshot?.value);
-    return Number.isFinite(value) ? total + value : total;
-  }, 0);
-}
-
 function setDashboardError(message) {
   if (!dashboardErrorElement) return;
 
@@ -1053,7 +1046,7 @@ function setDashboardLoading() {
 }
 
 function renderDashboardValues({ cc, portfolio, revolut }) {
-  const ccValue = Number(cc?.balance);
+  const ccValue = readInvestmentMarketValue(cc?.balance);
   const ccTotal = Number.isFinite(ccValue) ? ccValue : null;
   const hasPortfolio = Boolean(portfolio?.hasData);
   const portfolioTotal = portfolio.jack + portfolio.figli;
@@ -1074,7 +1067,7 @@ function renderDashboardValues({ cc, portfolio, revolut }) {
   setDashboardText("dashboard-cc-value", ccTotal === null ? "—" : formatEuro(ccTotal));
 
   setDashboardText("dashboard-portfolio-date", formatDashboardDate(portfolio.date));
-  setDashboardText("dashboard-portfolio-value", hasPortfolio ? formatEuro(portfolioTotal) : "—");
+  setDashboardText("dashboard-portfolio-value", hasPortfolio ? formatEuro(portfolioTotal) : "Incompleto");
   setDashboardText("dashboard-portfolio-jack", hasPortfolio ? formatEuro(portfolio.jack) : "—");
   setDashboardText("dashboard-portfolio-figli", hasPortfolio ? formatEuro(portfolio.figli) : "—");
 
@@ -1105,47 +1098,39 @@ async function fetchDashboardCurrentAccount() {
   return { ...(latest.data?.[0] ?? {}), balance };
 }
 
-async function fetchDashboardPortfolio() {
-  const [dossiersResult, investmentsResult] = await Promise.all([
-    supabaseClient
-      .from("dossiers")
-      .select("account_id,label,type")
-      .eq("visible", true)
-      .eq("is_closed", false),
-    supabaseClient
-      .from("investments_snapshots")
-      .select("account_id,snapshot_date,created_at,value")
-      .order("snapshot_date", { ascending: false })
-      .order("created_at", { ascending: false }),
-  ]);
-
-  if (dossiersResult.error) throw dossiersResult.error;
-  if (investmentsResult.error) throw investmentsResult.error;
-
-  const latestSnapshots = new Map();
-
-  (investmentsResult.data ?? []).forEach((snapshot) => {
-    const accountId = String(snapshot.account_id || "");
-    if (accountId && !latestSnapshots.has(accountId)) {
-      latestSnapshots.set(accountId, snapshot);
-    }
-  });
-
-  const records = (dossiersResult.data ?? []).map((dossier) => ({
-    dossier,
-    snapshot: latestSnapshots.get(String(dossier.account_id || "")) ?? null,
-  }));
-  const usedDates = records
-    .map((record) => record.snapshot?.snapshot_date)
-    .filter(Boolean)
-    .sort();
+function buildCurrentDashboardPortfolio(dossiers, assets, quotes, today) {
+  const { positionsByDossier, quotesByPosition } = indexInvestmentPositions(assets, quotes);
+  const activeDossiers = dossiers.filter(dossier => dossier.is_closed !== true);
+  let jack = 0;
+  let figli = 0;
+  for (const dossier of activeDossiers) {
+    const accountId = normalizeTitoliId(dossier.account_id);
+    const positions = positionsByDossier.get(accountId);
+    const value = positions ? valueInvestmentPositions(accountId, positions, quotesByPosition, today, true) : null;
+    const cents = value === null ? NaN : Math.round(value * 100);
+    if (dossier.visible !== true) continue;
+    if (dossier.type === "ADULT") jack += cents;
+    if (dossier.type === "CHILD") figli += cents;
+  }
 
   return {
-    date: usedDates.at(-1) ?? null,
-    hasData: records.some((record) => record.snapshot),
-    jack: sumDashboardRecords(records, (record) => record.dossier.type === "ADULT"),
-    figli: sumDashboardRecords(records, (record) => record.dossier.type === "CHILD"),
+    date: today,
+    hasData: dossiers.length > 0 && Number.isFinite(jack) && Number.isFinite(figli),
+    jack: jack / 100,
+    figli: figli / 100,
   };
+}
+
+async function fetchDashboardPortfolio() {
+  const [dossiers, [assets, quotes]] = await Promise.all([
+    fetchDashboardPagedRows(
+      "dossiers",
+      "account_id,type,is_closed,visible",
+      (query) => query.order("account_id", { ascending: true }),
+    ),
+    fetchInvestmentPositionInputs(),
+  ]);
+  return buildCurrentDashboardPortfolio(dossiers, assets, quotes, getInvestmentValuationDate());
 }
 
 async function fetchDashboardRevolut() {
@@ -1192,30 +1177,32 @@ async function loadDashboardCash() {
   }
 }
 
+async function fetchDashboardCurrentValues() {
+  const [cc, portfolio, revolut] = await Promise.all([
+    fetchDashboardCurrentAccount(),
+    fetchDashboardPortfolio(),
+    fetchDashboardRevolut(),
+  ]);
+  return { cc, portfolio, revolut };
+}
+
 async function loadDashboard() {
-  // Cash handles its own loading and errors without joining the existing requests.
   void loadDashboardCash();
+  setDashboardLoading();
+
   if (!supabaseClient) {
-    setDashboardLoading();
     setDashboardError("Credenziali Supabase mancanti.");
-    return;
+    return null;
   }
 
-  setDashboardLoading();
   setDashboardError("");
-
   try {
-    const [cc, portfolio, revolut] = await Promise.all([
-      fetchDashboardCurrentAccount(),
-      fetchDashboardPortfolio(),
-      fetchDashboardRevolut(),
-    ]);
-
-    renderDashboardValues({ cc, portfolio, revolut });
+    const values = await fetchDashboardCurrentValues();
+    renderDashboardValues(values);
   } catch (error) {
     console.error("Errore caricamento Dashboard:", error);
-    setDashboardLoading();
     setDashboardError(`Errore caricamento Dashboard: ${error.message || error}`);
+    return null;
   }
 }
 
@@ -2396,17 +2383,6 @@ function normalizeDashboardWealthDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateIso) ? dateIso : "";
 }
 
-function sumDashboardPortfolioSnapshotsByDate(rows) {
-  return (rows || []).reduce((totals, row) => {
-    const dateIso = normalizeDashboardWealthDate(row.snapshot_date);
-    const value = Number(row.market_value);
-    if (!dateIso || !Number.isFinite(value)) return totals;
-
-    totals.set(dateIso, (totals.get(dateIso) || 0) + value);
-    return totals;
-  }, new Map());
-}
-
 function buildDashboardDossierTypeMap(dossierRows) {
   return (dossierRows || []).reduce((typeMap, dossier) => {
     const accountId = String(dossier.account_id || dossier.dossier_id || dossier.id || "").trim().toUpperCase();
@@ -2417,31 +2393,42 @@ function buildDashboardDossierTypeMap(dossierRows) {
   }, new Map());
 }
 
-function sumDashboardPortfolioSplitsByDate(rows, dossierRows) {
+function buildDashboardPortfolioTotalsByDate(rows, dossierRows) {
   const dossierTypes = buildDashboardDossierTypeMap(dossierRows);
+  const snapshotsByDate = new Map();
 
-  return (rows || []).reduce((totals, row) => {
-    const dateIso = normalizeDashboardWealthDate(row.snapshot_date);
-    const dossierId = String(row.dossier_id || row.account_id || "").trim().toUpperCase();
-    const value = Number(row.market_value);
-    if (!dateIso || !dossierId || !Number.isFinite(value)) return totals;
+  // Rows arrive in ascending creation order within a date, so the latest valid row wins.
+  for (const row of rows) {
+    const date = normalizeDashboardWealthDate(row.snapshot_date);
+    const accountId = String(row.account_id || "").trim().toUpperCase();
+    const value = readInvestmentMarketValue(row.value);
+    if (!date || !accountId || !Number.isFinite(value)) continue;
 
-    const split = totals.get(dateIso) || { jack: 0, figli: 0 };
-    if (dossierTypes.get(dossierId) === "CHILD") {
-      split.figli += value;
-    } else {
-      split.jack += value;
+    if (!snapshotsByDate.has(date)) snapshotsByDate.set(date, new Map());
+    snapshotsByDate.get(date).set(accountId, Math.round(value * 100));
+  }
+
+  const latestByDossier = new Map();
+  const totals = new Map();
+  for (const date of [...snapshotsByDate.keys()].sort()) {
+    // A partial save updates the reported dossiers and leaves prior observations for the others.
+    for (const [accountId, cents] of snapshotsByDate.get(date)) latestByDossier.set(accountId, cents);
+
+    let jack = 0;
+    let figli = 0;
+    for (const [accountId, cents] of latestByDossier) {
+      if (dossierTypes.get(accountId) === "CHILD") figli += cents;
+      else jack += cents;
     }
+    totals.set(date, { total: (jack + figli) / 100, jack: jack / 100, figli: figli / 100 });
+  }
 
-    totals.set(dateIso, split);
-    return totals;
-  }, new Map());
+  return totals;
 }
 
 function buildDashboardHybridWealthSeries(historyRows, transactionRows, portfolioRows, revolutRows, dossierRows = []) {
   const historySeries = buildDashboardWealthSeries(historyRows);
-  const portfolioTotalsByDate = sumDashboardPortfolioSnapshotsByDate(portfolioRows);
-  const portfolioSplitsByDate = sumDashboardPortfolioSplitsByDate(portfolioRows, dossierRows);
+  const portfolioTotalsByDate = buildDashboardPortfolioTotalsByDate(portfolioRows, dossierRows);
   const transactionDates = new Set();
   const portfolioDates = new Set(portfolioTotalsByDate.keys());
   const revolutDates = new Set();
@@ -2493,10 +2480,10 @@ function buildDashboardHybridWealthSeries(historyRows, transactionRows, portfoli
     if (transaction) lastBalance = transaction.balance;
 
     if (portfolioTotalsByDate.has(dateIso)) {
-      lastPortfolioTotal = portfolioTotalsByDate.get(dateIso);
-      const split = portfolioSplitsByDate.get(dateIso) || { jack: lastPortfolioTotal, figli: 0 };
-      lastPortfolioJack = split.jack;
-      lastPortfolioFigli = split.figli;
+      const portfolio = portfolioTotalsByDate.get(dateIso);
+      lastPortfolioTotal = portfolio.total;
+      lastPortfolioJack = portfolio.jack;
+      lastPortfolioFigli = portfolio.figli;
     }
 
     if (revolutTotalsByDate.has(dateIso)) {
@@ -2523,7 +2510,7 @@ function buildDashboardHybridWealthSeries(historyRows, transactionRows, portfoli
       revolutPersonalValue: lastRevolutPersonal,
       patrimonyTotal: value,
       note: "",
-      source: "transactions_portfolio_snapshots_revolut_personal",
+      source: "transactions_investments_snapshots_revolut_personal",
     });
   });
 
@@ -2536,7 +2523,7 @@ function buildDashboardHybridWealthSeries(historyRows, transactionRows, portfoli
   console.log("[dashboard-patrimony] transactions con balance dal 2026", {
     records: transactionRows?.length ?? 0,
   });
-  console.log("[dashboard-patrimony] portfolio_snapshots dal 2026", {
+  console.log("[dashboard-patrimony] investments_snapshots dal 2026", {
     records: portfolioRows?.length ?? 0,
   });
   console.log("[dashboard-patrimony] revolut_snapshots dal 2026", {
@@ -2565,7 +2552,7 @@ function buildDashboardHybridWealthSeries(historyRows, transactionRows, portfoli
 }
 
 function buildDashboardPatrimonyTooltipRows(point) {
-  if (!point || point.source !== "transactions_portfolio_snapshots_revolut_personal") return null;
+  if (!point || point.source !== "transactions_investments_snapshots_revolut_personal") return null;
 
   const checkingValue = Number(point.checkingValue ?? point.contoCorrenteValue);
   const portfolioValue = Number(point.portfolioValue);
@@ -2613,11 +2600,13 @@ async function fetchDashboardWealthSeries() {
         .order("id", { ascending: true }),
     ),
     fetchDashboardPagedRows(
-      "portfolio_snapshots",
-      "snapshot_date,dossier_id,market_value",
+      "investments_snapshots",
+      "id,account_id,snapshot_date,created_at,value",
       (query) => query
         .gte("snapshot_date", "2026-01-01")
-        .order("snapshot_date", { ascending: true }),
+        .order("snapshot_date", { ascending: true })
+        .order("created_at", { ascending: true, nullsFirst: true })
+        .order("id", { ascending: true }),
     ),
     fetchDashboardPagedRows(
       "revolut_snapshots",
@@ -2807,7 +2796,7 @@ function appendPatrimonioDetailRow({
 
 function normalizePatrimonioRows(series) {
   return (series || [])
-    .filter((point) => point?.source === "transactions_portfolio_snapshots_revolut_personal")
+    .filter((point) => point?.source === "transactions_investments_snapshots_revolut_personal")
     .slice()
     .sort((first, second) => String(second.period || "").localeCompare(String(first.period || "")));
 }
@@ -3137,7 +3126,7 @@ function buildDashboardCashWealthSeries(baseSeries, cashRows, today) {
   if (!daily.size) throw new Error("Nessuna rilevazione contanti disponibile alla data odierna.");
   const firstCashDate = [...daily.keys()].sort()[0];
   const availableFrom = firstCashDate > start ? firstCashDate : start;
-  const bases = baseSeries.filter(p => p.source === "transactions_portfolio_snapshots_revolut_personal")
+  const bases = baseSeries.filter(p => p.source === "transactions_investments_snapshots_revolut_personal")
     .slice().sort((a, b) => a.period.localeCompare(b.period));
   const dates = [...new Set([...bases.map(p => p.period), ...daily.keys(), start])].sort();
   const result = baseSeries.filter(p => p.period < start || p.period > today);
@@ -3608,17 +3597,152 @@ function getPreviousInvestmentBasis(records, timestamp) {
   return best;
 }
 
+function readInvestmentMarketValue(value) {
+  return value == null || String(value).trim() === "" ? NaN : Number(value);
+}
+
+function isPortfolioPositionClosedAt(position, date) {
+  return position.is_closed === true && Boolean(position.closed_date) && position.closed_date <= date;
+}
+
+function getInvestmentValuationDate(date = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Rome",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function indexInvestmentPositions(assets, portfolioSnapshots) {
+  const positionsByDossier = new Map();
+  const quotesByPosition = new Map();
+
+  for (const asset of assets) {
+    const accountId = normalizeTitoliId(asset.dossier_id);
+    const isin = normalizeTitoliId(asset.isin);
+    if (!accountId || !isin) continue;
+    if (!positionsByDossier.has(accountId)) positionsByDossier.set(accountId, new Map());
+    const createdAt = Date.parse(asset.created_at);
+    positionsByDossier.get(accountId).set(isin, {
+      ...asset,
+      registeredDate: Number.isFinite(createdAt) ? getInvestmentValuationDate(new Date(createdAt)) : "",
+    });
+  }
+
+  for (const snapshot of portfolioSnapshots) {
+    const accountId = normalizeTitoliId(snapshot.dossier_id);
+    const isin = normalizeTitoliId(snapshot.isin);
+    const date = snapshot.snapshot_date;
+    if (!accountId || !isin || !date) continue;
+
+    const key = getTitoliSeriesKey(accountId, isin);
+    const value = readInvestmentMarketValue(snapshot.market_value);
+    if (!Number.isFinite(value)) continue;
+    if (!quotesByPosition.has(key)) quotesByPosition.set(key, []);
+    quotesByPosition.get(key).push({ date, value });
+  }
+  for (const quotes of quotesByPosition.values()) {
+    quotes.sort((first, second) => second.date.localeCompare(first.date));
+  }
+
+  return { positionsByDossier, quotesByPosition };
+}
+
+function valueInvestmentPositions(accountId, positions, quotesByPosition, date, current) {
+  let cents = 0;
+  for (const [isin, position] of positions) {
+    const closed = current ? position.is_closed === true : isPortfolioPositionClosedAt(position, date);
+    if (closed) continue;
+    const quotes = quotesByPosition.get(getTitoliSeriesKey(accountId, isin)) || [];
+    const latest = quotes.find(quote => quote.date <= date);
+    // A later registry entry without earlier quotes cannot contribute to this historical point.
+    if (!latest && !current && position.registeredDate > date) continue;
+    if (!latest) return null;
+    cents += Math.round(latest.value * 100);
+  }
+  return cents / 100;
+}
+
+function buildClosureAwareInvestmentSnapshots(savedSnapshots, assets, portfolioSnapshots, today) {
+  const { positionsByDossier, quotesByPosition } = indexInvestmentPositions(assets, portfolioSnapshots);
+  const replacementsByDossier = new Map();
+  const closureDates = new Set();
+
+  for (const [accountId, positions] of positionsByDossier) {
+    const dates = new Set([today]);
+    for (const position of positions.values()) {
+      if (isPortfolioPositionClosedAt(position, today)) {
+        dates.add(position.closed_date);
+        closureDates.add(position.closed_date);
+      }
+    }
+    const start = [...dates].sort()[0];
+    replacementsByDossier.set(accountId, { positions, dates, start });
+  }
+
+  const firstSavedDateByDossier = new Map();
+  const preserved = savedSnapshots.filter((snapshot) => {
+    const accountId = normalizeTitoliId(snapshot.account_id);
+    const firstSavedDate = firstSavedDateByDossier.get(accountId);
+    if (!firstSavedDate || snapshot.snapshot_date < firstSavedDate) {
+      firstSavedDateByDossier.set(accountId, snapshot.snapshot_date);
+    }
+    const replacement = replacementsByDossier.get(accountId);
+    if (!replacement || snapshot.snapshot_date > today || snapshot.snapshot_date < replacement.start) return true;
+    replacement.dates.add(snapshot.snapshot_date);
+    return false;
+  });
+
+  const preservedKeys = new Set(preserved.map((snapshot) =>
+    getTitoliSeriesKey(normalizeTitoliId(snapshot.account_id), snapshot.snapshot_date),
+  ));
+  const reconstructed = [];
+  for (const [accountId, { positions, dates }] of replacementsByDossier) {
+    const firstSavedDate = firstSavedDateByDossier.get(accountId);
+    // A closure point needs comparable valuations for the other already observed dossiers.
+    for (const date of closureDates) {
+      if (firstSavedDate <= date && !preservedKeys.has(getTitoliSeriesKey(accountId, date))) dates.add(date);
+    }
+    for (const date of dates) {
+      const value = valueInvestmentPositions(accountId, positions, quotesByPosition, date, date === today);
+      reconstructed.push({ account_id: accountId, snapshot_date: date, value });
+    }
+  }
+
+  return [...preserved, ...reconstructed].sort((first, second) => first.snapshot_date.localeCompare(second.snapshot_date));
+}
+
+let investmentPositionInputsRequest;
+
+function fetchInvestmentPositionInputs() {
+  investmentPositionInputsRequest ??= Promise.all([
+    fetchDashboardPagedRows(
+      "portfolio_assets",
+      "id,created_at,dossier_id,isin,is_closed,closed_date",
+      (query) => query.order("id", { ascending: true }),
+    ),
+    fetchAllTitoliPortfolioSnapshots(),
+  ]).finally(() => { investmentPositionInputsRequest = null; });
+  return investmentPositionInputsRequest;
+}
+
+async function fetchClosureAwareInvestmentSnapshots(savedSnapshots) {
+  const [assets, portfolioSnapshots] = await fetchInvestmentPositionInputs();
+  return buildClosureAwareInvestmentSnapshots(savedSnapshots, assets, portfolioSnapshots, getInvestmentValuationDate());
+}
+
 function computeInvestmentsPerformanceSeries(snapshots, basisEvents) {
   const snapshotsByDate = {};
 
   (snapshots || []).forEach((snapshot) => {
     const dateIso = normalizeDashboardISODate(snapshot.snapshot_date || snapshot.snapshotDate || snapshot.date);
     const accountId = String(snapshot.account_id || snapshot.accountId || "").trim().toUpperCase();
-    const value = Number(snapshot.value);
-    if (!dateIso || !accountId || !Number.isFinite(value)) return;
+    const value = readInvestmentMarketValue(snapshot.value);
+    if (!dateIso || !accountId) return;
 
     if (!snapshotsByDate[dateIso]) snapshotsByDate[dateIso] = {};
-    snapshotsByDate[dateIso][accountId] = (snapshotsByDate[dateIso][accountId] || 0) + value;
+    snapshotsByDate[dateIso][accountId] = (snapshotsByDate[dateIso][accountId] ?? 0) + value;
   });
 
   const basisByAccount = {};
@@ -3658,7 +3782,7 @@ function computeInvestmentsPerformanceSeries(snapshots, basisEvents) {
     let missingBasis = false;
 
     accountIds.forEach((accountId) => {
-      totalValue += accountValues[accountId] || 0;
+      totalValue += accountValues[accountId];
       const basis = getLatestInvestmentBasis(basisByAccount[accountId] || [], timestamp);
 
       if (!Number.isFinite(basis)) {
@@ -3669,7 +3793,7 @@ function computeInvestmentsPerformanceSeries(snapshots, basisEvents) {
       totalBasis += basis;
     });
 
-    const value = !missingBasis && totalBasis > 0 ? (totalValue / totalBasis - 1) * 100 : null;
+    const value = !missingBasis && Number.isFinite(totalValue) && totalBasis > 0 ? (totalValue / totalBasis - 1) * 100 : null;
     const isCapitalChange = Object.prototype.hasOwnProperty.call(capitalChangeDates, dateIso);
     let previousBasis = null;
     let capitalDelta = 0;
@@ -3692,7 +3816,7 @@ function computeInvestmentsPerformanceSeries(snapshots, basisEvents) {
       value,
       basis: totalBasis,
       previousBasis,
-      totalValue,
+      totalValue: Number.isFinite(totalValue) ? totalValue : null,
       totalCostBasis: totalBasis,
       isCapitalChange,
       capitalDelta,
@@ -3703,17 +3827,18 @@ function computeInvestmentsPerformanceSeries(snapshots, basisEvents) {
 }
 
 async function fetchDashboardInvestmentsPerformanceSeries() {
-  const [snapshots, basisResult] = await Promise.all([
+  const [snapshots, basisEvents] = await Promise.all([
     fetchAllInvestmentsSnapshots(),
-    supabaseClient
-      .from("investments_basis_events")
-      .select("effective_date,account_id,cost_basis")
-      .order("effective_date", { ascending: true }),
+    fetchDashboardPagedRows(
+      "investments_basis_events",
+      "effective_date,account_id,cost_basis",
+      (query) => query
+        .order("effective_date", { ascending: true })
+        .order("id", { ascending: true }),
+    ),
   ]);
 
-  if (basisResult.error) throw basisResult.error;
-
-  return computeInvestmentsPerformanceSeries(snapshots, basisResult.data ?? []);
+  return computeInvestmentsPerformanceSeries(snapshots, basisEvents);
 }
 
 function getInvestmentsBounds(points) {
@@ -3855,7 +3980,7 @@ function buildYearlyInvestmentsPoints(monthlyPoints) {
     if (!Number.isFinite(year) || !Number.isFinite(month)) return;
 
     const existing = byYear.get(year);
-    if (!existing || (month === 12 && existing.month !== 12) || (existing.month !== 12 && month > existing.month)) {
+    if (!existing || point.dateIso > existing.dateIso) {
       byYear.set(year, { ...point, year, month });
     }
   });
@@ -3966,7 +4091,7 @@ function renderInvestmentsPerformanceChart(points, mode) {
     },
     xLabelWidth: 80,
     tooltipExtra: (index) => {
-      const value = Number.isFinite(totals[index]) ? formatEuro(totals[index]) : "—";
+      const value = Number.isFinite(totals[index]) ? formatEuro(totals[index]) : "incompleto";
       const basis = Number.isFinite(bases[index]) ? formatEuro(bases[index]) : "—";
       const rows = [`Valore: ${value}`, `Carico: ${basis}`];
 
@@ -8023,6 +8148,7 @@ function renderTitoliInsertCards(dossiers, assets, snapshots) {
   const latestSnapshots = buildLatestTitoliSnapshots(snapshots);
   const latestSnapshotDates = buildLatestTitoliSnapshotDates(snapshots);
   const assetsByDossier = new Map();
+  const cardsByDossier = new Map();
 
   activeAssets.forEach((asset) => {
     const dossierId = getTitoliAssetDossierId(asset);
@@ -8058,6 +8184,10 @@ function renderTitoliInsertCards(dossiers, assets, snapshots) {
   saveAllButton.textContent = "Salva tutto";
   saveAllButton.dataset.titoliSavePlaceholder = "all";
 
+  const leftDossier = activeDossiers.find(dossier => getTitoliDossierId(dossier) === "JACK_ADV_8145340")
+    ?? activeDossiers[0];
+  const rightDossierIds = ["SIMONE_ADV_487853", "ERICA_ADV_488271", "JACK_MAIN_02830148"];
+
   activeDossiers.forEach((dossier, dossierIndex) => {
     const dossierId = getTitoliDossierId(dossier);
     const dossierAssets = assetsByDossier.get(dossierId) ?? [];
@@ -8074,7 +8204,7 @@ function renderTitoliInsertCards(dossiers, assets, snapshots) {
     card.dataset.dossierId = dossierId;
     card.dataset.dossierSummaryGroup = getTitoliDossierSummaryGroup(dossier);
     body.className = "titoli-dossier-body";
-    body.classList.toggle("two-columns", dossierIndex === 0 || dossierIndex === 1);
+    body.classList.toggle("two-columns", dossier === leftDossier);
     list.className = "titoli-assets-list";
     saveRow.className = "titoli-save-row";
     saveButton.className = "titoli-action-button";
@@ -8105,16 +8235,22 @@ function renderTitoliInsertCards(dossiers, assets, snapshots) {
     body.appendChild(saveRow);
     card.appendChild(body);
 
-    if (dossierIndex === 0) {
+    if (dossier === leftDossier) {
       leftColumn.appendChild(card);
-    } else if (dossierIndex === 1) {
-      rightColumn.appendChild(card);
     } else {
-      bottomLayout.appendChild(card);
+      cardsByDossier.set(dossierId, card);
     }
 
     updateTotals(card);
   });
+
+  for (const dossierId of rightDossierIds) {
+    const card = cardsByDossier.get(dossierId);
+    if (!card) continue;
+    bottomLayout.appendChild(card);
+    cardsByDossier.delete(dossierId);
+  }
+  for (const card of cardsByDossier.values()) bottomLayout.appendChild(card);
 
   rightColumn.appendChild(bottomLayout);
   mainLayout.appendChild(leftColumn);
@@ -8333,12 +8469,14 @@ function buildTitoliBasisMap(basisEvents) {
   return basisMap;
 }
 
-function computeTitoliBasisAtDate(basisMap, seriesKey, snapshotDate) {
+function computeTitoliBasisAtDate(basisMap, seriesKey, snapshotDate, includeSameDay = true) {
   const events = basisMap.get(seriesKey) || [];
   let basis = null;
 
   events.forEach((event) => {
-    if (event.dateIso <= snapshotDate) basis = event.amount;
+    if (event.dateIso < snapshotDate || (includeSameDay && event.dateIso === snapshotDate)) {
+      basis = event.amount;
+    }
   });
 
   return basis;
@@ -8367,6 +8505,7 @@ function normalizeTitoliData({ dossiers, assets, snapshots, basisEvents, basisAv
     assetMetaByKey.set(getTitoliSeriesKey(dossierId, isin), {
       name: getTitoliAssetName(asset),
       isClosed: getFirstDefined(asset, ["is_closed"], false) === true,
+      closedDate: asset.closed_date || "",
       visible: getFirstDefined(asset, ["visible"], true) !== false,
     });
   });
@@ -8401,6 +8540,7 @@ function normalizeTitoliData({ dossiers, assets, snapshots, basisEvents, basisAv
         profile,
         visible: assetMeta ? assetMeta.visible : true,
         isClosed: assetMeta?.isClosed === true,
+        closedDate: assetMeta?.closedDate || "",
       });
     }
 
@@ -8419,7 +8559,15 @@ function normalizeTitoliData({ dossiers, assets, snapshots, basisEvents, basisAv
       let previousBasis = null;
 
       series.rows = series.rows.map((row) => {
-        const basis = computeTitoliBasisAtDate(basisMap, series.key, row.dateIso);
+        const outsideHolding = isPortfolioPositionClosedAt(
+          { is_closed: series.isClosed, closed_date: series.closedDate },
+          row.dateIso,
+        );
+        const onClosureDate = outsideHolding && row.dateIso === series.closedDate;
+        // The closure-day quote is an observation of the holding before the sale.
+        const basis = outsideHolding && !onClosureDate
+          ? NaN
+          : computeTitoliBasisAtDate(basisMap, series.key, row.dateIso, !onClosureDate);
         const deltaBasis = Number.isFinite(basis) ? row.value - basis : NaN;
         const pctBasis = Number.isFinite(basis) && basis > 0 ? (deltaBasis / basis) * 100 : NaN;
         const deltaPrev = Number.isFinite(previousValue) ? row.value - previousValue : NaN;
@@ -8429,6 +8577,8 @@ function normalizeTitoliData({ dossiers, assets, snapshots, basisEvents, basisAv
 
         return {
           ...row,
+          outsideHolding,
+          onClosureDate,
           costBasis: Number.isFinite(basis) ? basis : NaN,
           deltaBasis,
           pctBasis,
@@ -8620,7 +8770,7 @@ function syncTitoliSeriesVisibility() {
 function buildTitoliChartPoints(series) {
   const { start, end } = getTitoliChartRange();
   const filteredRows = (series.rows || [])
-    .filter((row) => Number.isFinite(row.pct))
+    .filter((row) => (!row.outsideHolding || row.onClosureDate) && Number.isFinite(row.pct))
     .filter((row) => (!start || row.dateIso >= start) && (!end || row.dateIso <= end));
 
   if (titoliState.mode === "year") {
@@ -8677,6 +8827,7 @@ function buildTitoliChartModel() {
       return point ? point.pct : null;
     }),
     meta: labels.map((label) => series.pointByLabel.get(label) || null),
+    pointRadii: labels.map((label) => series.pointByLabel.get(label)?.onClosureDate ? 4 : 0),
     lineWidth: 2,
     spanGaps: false,
   }));
@@ -8740,8 +8891,9 @@ function refreshTitoliChart() {
       const meta = context?.series?.meta?.[index] || null;
       if (!meta) return [];
       return [
+        ...(meta.onClosureDate ? ["Rilevazione del titolo nel giorno di chiusura"] : []),
         `Dossier: ${context.series.dossierLabel || "—"}`,
-        `Totale: ${formatTitoliEuroDisplay(meta.value)}`,
+        `Valore rilevato: ${formatTitoliEuroDisplay(meta.value)}`,
         `Carico: ${formatTitoliEuroDisplay(meta.costBasis)}`,
       ];
     },
@@ -8818,7 +8970,10 @@ function renderTitoliHistoryTable(tbody, rows) {
     row.classList.toggle("dossier-basis-change-row", item.basisChanged);
     const profile = item.profile || {};
     const cells = [
-      { value: formatTitoliDisplayDate(item.dateIso) },
+      { value: [
+        formatTitoliDisplayDate(item.dateIso),
+        item.onClosureDate ? "(giorno di chiusura)" : item.outsideHolding ? "(dopo la chiusura)" : "",
+      ].filter(Boolean).join(" ") },
       { element: createTitoliProfileTypeBadge(profile) },
       { value: formatTitoliEuroDisplay(item.costBasis), numeric: true },
       { value: formatTitoliEuroDisplay(item.value), numeric: true },
@@ -8991,6 +9146,7 @@ function renderTitoliSeriesPanelList() {
   if (!titoliSeriesList) return;
   const query = String(titoliState.seriesSearch || "").trim().toLowerCase();
   const series = (titoliState.normalized?.allSeries || []).filter((item) => {
+    if (item.visible === false) return false;
     if (!query) return true;
     return `${item.name} ${item.isin} ${item.dossierLabel}`.toLowerCase().includes(query);
   });
@@ -9001,10 +9157,10 @@ function renderTitoliSeriesPanelList() {
   }
 
   titoliSeriesList.innerHTML = series.map((item) => `
-    <div class="dossier-series-row">
+    <div class="dossier-series-row${item.isClosed ? " is-closed" : ""}">
       <label class="dossier-series-option">
         <input type="checkbox" data-titoli-series-check="${escapeTitoliHtml(item.key)}" ${titoliState.seriesVisibility[item.key] !== false ? "checked" : ""}>
-        <span class="dossier-series-name">${escapeTitoliHtml(item.name || item.isin)}</span>
+        <span class="dossier-series-name">${escapeTitoliHtml(item.name || item.isin)}${item.isClosed ? " (CHIUSO)" : ""}</span>
       </label>
       <span class="titoli-series-dossier">${escapeTitoliHtml(item.dossierLabel)}</span>
       <button type="button" class="dossier-series-solo" data-titoli-series-solo="${escapeTitoliHtml(item.key)}">SOLO</button>
@@ -9673,7 +9829,7 @@ function syncDossierChartControls() {
 }
 
 function getDossierChartBounds() {
-  const periods = (dossierPageState.snapshots || [])
+  const periods = dossierPageState.chartSnapshots
     .map((snapshot) => parseDossierSnapshotDate(snapshot.snapshot_date).slice(0, 7))
     .filter(Boolean)
     .sort();
@@ -9739,7 +9895,7 @@ function buildDossierChartGlobalLabels(accountIds) {
   const allowedAccounts = new Set(accountIds);
   const labels = new Set();
 
-  (dossierPageState.snapshots || []).forEach((snapshot) => {
+  dossierPageState.chartSnapshots.forEach((snapshot) => {
     const accountId = String(snapshot.account_id || "").trim().toUpperCase();
     const snapshotDate = normalizeDossierChartPointDate(snapshot.snapshot_date);
     if (allowedAccounts.has(accountId) && snapshotDate) labels.add(snapshotDate);
@@ -9753,12 +9909,12 @@ function buildDossierChartPointsForAccount(accountId, globalLabels) {
   const valueByDate = {};
   const basisList = [];
 
-  (dossierPageState.snapshots || []).forEach((snapshot) => {
+  dossierPageState.chartSnapshots.forEach((snapshot) => {
     const snapshotAccountId = String(snapshot.account_id || "").trim().toUpperCase();
     const snapshotDate = normalizeDossierChartPointDate(snapshot.snapshot_date);
-    const value = Number(snapshot.value);
-    if (snapshotAccountId !== normalizedAccountId || !snapshotDate || !Number.isFinite(value)) return;
-    valueByDate[snapshotDate] = (valueByDate[snapshotDate] || 0) + value;
+    const value = readInvestmentMarketValue(snapshot.value);
+    if (snapshotAccountId !== normalizedAccountId || !snapshotDate) return;
+    valueByDate[snapshotDate] = (valueByDate[snapshotDate] ?? 0) + value;
   });
 
   (dossierPageState.basisEvents || []).forEach((event) => {
@@ -9781,10 +9937,10 @@ function buildDossierChartPointsForAccount(accountId, globalLabels) {
       basisIndex += 1;
     }
 
-    const totalValue = Object.prototype.hasOwnProperty.call(valueByDate, dateIso) ? valueByDate[dateIso] : null;
+    const totalValue = Number.isFinite(valueByDate[dateIso]) ? valueByDate[dateIso] : null;
     const totalCostBasis = Number.isFinite(latestBasis) ? latestBasis : null;
-    const value = totalValue !== null && totalCostBasis !== null && totalCostBasis !== 0
-      ? ((totalValue - totalCostBasis) / totalCostBasis) * 100
+    const value = totalValue !== null && totalCostBasis > 0
+      ? (totalValue / totalCostBasis - 1) * 100
       : null;
     const previousBasis = getPreviousDossierChartBasis(basisList, dateIso);
     const capitalDelta = totalCostBasis !== null
@@ -9797,6 +9953,7 @@ function buildDossierChartPointsForAccount(accountId, globalLabels) {
       value,
       totalValue,
       totalCostBasis,
+      hasSnapshot: Object.hasOwn(valueByDate, dateIso),
       isCapitalChange: capitalChangeDates.has(dateIso),
       capitalDelta,
     };
@@ -9820,10 +9977,10 @@ function buildDossierYearlyChartPoints(points) {
     const period = String(point.period || "");
     const year = Number(period.slice(0, 4));
     const month = Number(period.slice(5, 7));
-    if (!Number.isFinite(year) || !Number.isFinite(month)) return;
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !point.hasSnapshot) return;
 
     const existing = byYear.get(year);
-    if (!existing || (month === 12 && existing.month !== 12) || (existing.month !== 12 && month > existing.month)) {
+    if (!existing || point.dateIso > existing.dateIso) {
       byYear.set(year, { ...point, year, month });
     }
   });
@@ -10019,8 +10176,8 @@ function refreshDossierChart() {
     tooltipExtra: (index, context) => {
       const seriesKey = String(context?.series?.key || "");
       const meta = tooltipMetaById[seriesKey]?.[index] || null;
-      const total = Number(meta?.totalValue);
-      const basis = Number(meta?.totalCostBasis);
+      const total = meta?.totalValue;
+      const basis = meta?.totalCostBasis;
       const lines = [
         `Valore: ${Number.isFinite(total) ? formatEuro(total) : "—"}`,
         `Carico: ${Number.isFinite(basis) ? formatEuro(basis) : "—"}`,
@@ -10267,10 +10424,10 @@ function buildDossierDetailRows() {
     .map((snapshot) => ({
       snapshotDate: parseDossierSnapshotDate(snapshot.snapshot_date),
       accountId: String(snapshot.account_id || "").trim().toUpperCase(),
-      total: Number(snapshot.value),
+      total: readInvestmentMarketValue(snapshot.value),
     }))
     .filter((snapshot) => snapshot.accountId === accountId)
-    .filter((snapshot) => snapshot.snapshotDate && Number.isFinite(snapshot.total))
+    .filter((snapshot) => snapshot.snapshotDate)
     .filter((snapshot) => snapshot.snapshotDate < range.endDate)
     .sort((first, second) => first.snapshotDate.localeCompare(second.snapshotDate));
 
@@ -10431,9 +10588,9 @@ function buildDossierSnapshotsByDate(accountIds, rangeEndDate) {
   (dossierPageState.snapshots || []).forEach((snapshot) => {
     const accountId = String(snapshot.account_id || "").trim().toUpperCase();
     const snapshotDate = parseDossierSnapshotDate(snapshot.snapshot_date);
-    const value = Number(snapshot.value);
+    const value = readInvestmentMarketValue(snapshot.value);
 
-    if (!allowedAccounts.has(accountId) || !snapshotDate || snapshotDate >= rangeEndDate || !Number.isFinite(value)) {
+    if (!allowedAccounts.has(accountId) || !snapshotDate || snapshotDate >= rangeEndDate) {
       return;
     }
 
@@ -10500,7 +10657,7 @@ function buildDossierTotalsRows() {
       }
     });
 
-    const rowTotalValue = valueCount ? totalValue : null;
+    const rowTotalValue = valueCount && Number.isFinite(totalValue) ? totalValue : null;
     const rowTotalBasis = basisCount ? totalBasis : null;
 
     if (snapshotDate < range.startDate) {
@@ -10620,48 +10777,43 @@ async function fetchDossierBaseData() {
   }
 
   try {
-    const [dossiersResult, snapshots, basisEventsResult, assetsResult, profiles] = await Promise.all([
+    const [dossiersResult, chartSnapshots, basisEvents] = await Promise.all([
       supabaseClient
         .from("dossiers")
         .select("account_id,label,is_closed,order,visible"),
       fetchAllInvestmentsSnapshots(),
-      supabaseClient
-        .from("investments_basis_events")
-        .select("effective_date,account_id,cost_basis"),
-      supabaseClient
-        .from("portfolio_assets")
-        .select("isin"),
-      loadPortfolioAssetProfiles(),
+      fetchDashboardPagedRows(
+        "investments_basis_events",
+        "effective_date,account_id,cost_basis",
+        (query) => query
+          .order("effective_date", { ascending: true })
+          .order("id", { ascending: true }),
+      ),
     ]);
 
-    if (dossiersResult.error) {
-      console.error("[Dossier] Errore lettura dossiers:", dossiersResult.error);
-    }
-
-    if (basisEventsResult.error) {
-      console.error("[Dossier] Errore lettura investments_basis_events:", basisEventsResult.error);
-    }
-
-    if (assetsResult.error) {
-      console.error("[Dossier] Errore lettura portfolio_assets:", assetsResult.error);
-    }
-
-    if (dossiersResult.error || basisEventsResult.error) {
-      return;
-    }
+    if (dossiersResult.error) throw dossiersResult.error;
 
     dossierPageState = {
       dossiers: dossiersResult.data ?? [],
-      snapshots,
-      basisEvents: basisEventsResult.data ?? [],
+      chartSnapshots,
+      snapshots: [],
+      basisEvents,
     };
+    initializeDossierChartData();
+
+    const [snapshots, assetsResult, profiles] = await Promise.all([
+      fetchClosureAwareInvestmentSnapshots(chartSnapshots),
+      supabaseClient.from("portfolio_assets").select("isin"),
+      loadPortfolioAssetProfiles(),
+    ]);
+    dossierPageState.snapshots = snapshots;
+    if (assetsResult.error) console.error("[Dossier] Errore lettura portfolio_assets:", assetsResult.error);
 
     console.log("[Dossier] dossiers:", dossiersResult.data ?? []);
     console.log("[Dossier] snapshots:", snapshots);
-    console.log("[Dossier] basis events:", basisEventsResult.data ?? []);
+    console.log("[Dossier] basis events:", basisEvents);
     logAssetProfilesDebug("dossier.html", assetsResult.error ? [] : assetsResult.data ?? [], profiles);
     populateDossierControls();
-    initializeDossierChartData();
     renderDossierDetailTable();
     renderDossierTotalsTable();
   } catch (error) {
@@ -11797,7 +11949,8 @@ function populateAdminPortfolioAssetForm(asset) {
     !adminPortfolioAssetIsinInput ||
     !adminPortfolioAssetDossierSelect ||
     !adminPortfolioAssetVisibleInput ||
-    !adminPortfolioAssetIsClosedInput
+    !adminPortfolioAssetIsClosedInput ||
+    !adminPortfolioAssetClosedDateInput
   ) {
     return;
   }
@@ -11808,6 +11961,16 @@ function populateAdminPortfolioAssetForm(asset) {
   adminPortfolioAssetDossierSelect.value = asset?.dossier_id ?? "";
   adminPortfolioAssetVisibleInput.checked = asset?.visible === true;
   adminPortfolioAssetIsClosedInput.checked = asset?.is_closed === true;
+  adminPortfolioAssetClosedDateInput.value = asset?.closed_date ?? "";
+  syncAdminPortfolioAssetClosedDate();
+}
+
+function syncAdminPortfolioAssetClosedDate() {
+  if (!adminPortfolioAssetClosedDateInput) return;
+
+  const closed = adminPortfolioAssetIsClosedInput?.checked === true;
+  adminPortfolioAssetClosedDateInput.disabled = !closed;
+  if (!closed) adminPortfolioAssetClosedDateInput.value = "";
 }
 
 function resetAdminPortfolioAssetForm() {
@@ -11833,6 +11996,7 @@ function collectAdminPortfolioAssetFormData() {
     dossier_id: adminPortfolioAssetDossierSelect?.value.trim() || "",
     visible: adminPortfolioAssetVisibleInput?.checked === true,
     is_closed: adminPortfolioAssetIsClosedInput?.checked === true,
+    closed_date: adminPortfolioAssetClosedDateInput?.value || null,
   };
 }
 
@@ -11840,6 +12004,14 @@ function validateAdminPortfolioAssetFormData(formData) {
   if (!formData.asset_name) return "Asset Name obbligatorio.";
   if (!formData.isin) return "ISIN obbligatorio.";
   if (!formData.dossier_id) return "Dossier obbligatorio.";
+  if (formData.is_closed) {
+    const date = formData.closed_date || "";
+    const timestamp = Date.parse(`${date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(timestamp) ||
+        new Date(timestamp).toISOString().slice(0, 10) !== date) {
+      return "Inserisci una data di chiusura valida per il titolo chiuso.";
+    }
+  }
 
   return "";
 }
@@ -11851,6 +12023,7 @@ function buildAdminPortfolioAssetPayload(formData) {
     dossier_id: formData.dossier_id,
     visible: formData.visible,
     is_closed: formData.is_closed,
+    closed_date: formData.is_closed ? formData.closed_date : null,
   };
 }
 
@@ -11868,7 +12041,7 @@ async function loadAdminPortfolioAssets(options = {}) {
     const [assetsResult, dossiersResult] = await Promise.all([
       supabaseClient
         .from("portfolio_assets")
-        .select("id,created_at,asset_name,isin,dossier_id,is_closed,visible")
+        .select("id,created_at,asset_name,isin,dossier_id,is_closed,visible,closed_date")
         .order("created_at", { ascending: false })
         .order("asset_name", { ascending: true }),
       supabaseClient
@@ -11941,8 +12114,18 @@ async function saveAdminPortfolioAsset() {
     return;
   }
 
+  const selectedAsset = adminPortfolioAssetsState.selectedAsset;
+  if (!formData.is_closed && selectedAsset?.closed_date &&
+      String(selectedAsset.id) === formData.id &&
+      !window.confirm("Riaprire il titolo? La data di chiusura verrà rimossa e non sarà più disponibile per i calcoli storici.")) {
+    adminPortfolioAssetIsClosedInput.checked = selectedAsset.is_closed === true;
+    adminPortfolioAssetClosedDateInput.value = selectedAsset.closed_date;
+    syncAdminPortfolioAssetClosedDate();
+    return;
+  }
+
   const payload = buildAdminPortfolioAssetPayload(formData);
-  const selectColumns = "id,created_at,asset_name,isin,dossier_id,is_closed,visible";
+  const selectColumns = "id,created_at,asset_name,isin,dossier_id,is_closed,visible,closed_date";
 
   try {
     const query = formData.id
@@ -12534,6 +12717,7 @@ function initAdminPortfolioAssetsPage() {
   if (!adminPortfolioAssetForm || !adminPortfolioAssetsTableBody) return;
 
   initAdminAlertModal();
+  adminPortfolioAssetIsClosedInput?.addEventListener("change", syncAdminPortfolioAssetClosedDate);
   adminPortfolioAssetNewButton?.addEventListener("click", resetAdminPortfolioAssetForm);
   adminPortfolioAssetDeleteButton?.addEventListener("click", openAdminPortfolioAssetDeleteModal);
   adminPortfolioAssetCancelDeleteButton?.addEventListener("click", closeAdminPortfolioAssetDeleteModal);

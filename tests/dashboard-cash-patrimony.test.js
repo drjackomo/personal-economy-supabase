@@ -20,7 +20,7 @@ vm.runInContext(cash, box);
 for (const name of ['buildDashboardMovingAverage', 'calcDashboardYearsBetween', 'calcDashboardBestYear', 'calcDashboardMaxDrawdown', 'formatDashboardPercent', 'updateDashboardPatrimonyInsights', 'buildDashboardPatrimonyTooltipRows', 'buildDashboardYearlyPoints', 'buildDashboardCashWealthSeries', 'dashboardCashTooltipRows', 'dashboardCashTooltipExtra', 'dashboardCashSegments', 'dashboardCashMovingAverage', 'updateDashboardCashInsights']) {
   vm.runInContext(extract(name), box);
 }
-const point = (date, value = 1000) => ({ period: date, filterPeriod: date.slice(0, 7), year: +date.slice(0, 4), month: +date.slice(5, 7), value, patrimonyTotal: value, checkingValue: value - 200, portfolioValue: 200, revolutPersonalValue: 0, source: 'transactions_portfolio_snapshots_revolut_personal' });
+const point = (date, value = 1000) => ({ period: date, filterPeriod: date.slice(0, 7), year: +date.slice(0, 4), month: +date.slice(5, 7), value, patrimonyTotal: value, checkingValue: value - 200, portfolioValue: 200, revolutPersonalValue: 0, source: 'transactions_investments_snapshots_revolut_personal' });
 const row = (date, amount, owner = 'jack') => ({ date, amount, owner });
 const plain = x => JSON.parse(JSON.stringify(x));
 test('historical points and original input remain exactly unchanged; actual opening counted once', () => {

@@ -753,6 +753,7 @@ h2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
+  align-items: start;
 }
 
 .titoli-dossier-card {
@@ -766,7 +767,7 @@ h2 {
   padding: 20px;
 }
 
-.titoli-bottom-layout .titoli-dossier-card {
+.titoli-bottom-layout > .titoli-dossier-card:not([data-dossier-id="JACK_MAIN_02830148"]) {
   padding: 16px 18px;
 }
 
@@ -805,7 +806,7 @@ h2 {
   gap: 15px;
 }
 
-.titoli-bottom-layout .titoli-assets-list {
+.titoli-bottom-layout > :not([data-dossier-id="JACK_MAIN_02830148"]) .titoli-assets-list {
   gap: 11px;
 }
 
@@ -880,7 +881,12 @@ h2 {
   padding: 8px 12px;
 }
 
-.titoli-bottom-layout .titoli-totals-bar {
+.titoli-col-right .titoli-totals-bar,
+.titoli-col-right .titoli-total-current {
+  flex-wrap: wrap;
+}
+
+.titoli-bottom-layout > :not([data-dossier-id="JACK_MAIN_02830148"]) .titoli-totals-bar {
   margin-top: 12px;
   padding: 7px 11px;
 }
@@ -935,7 +941,7 @@ h2 {
   margin-top: 16px;
 }
 
-.titoli-bottom-layout .titoli-save-row {
+.titoli-bottom-layout > :not([data-dossier-id="JACK_MAIN_02830148"]) .titoli-save-row {
   margin-top: 12px;
 }
 
