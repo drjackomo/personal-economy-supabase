@@ -187,13 +187,17 @@ test("Patrimonio uses the four dossier snapshots for 11 November while current c
   assert.equal(currentPatrimony.calcDashboardMaxDrawdown(chart.slice(1)).toFixed(6),
     ((sale.value - table[1].value) / table[1].value).toFixed(6));
 
-  const portfolio = currentPatrimony.buildCurrentDashboardPortfolio(dossiers, assets, quotes, closure);
+  const portfolio = currentPatrimony.buildCurrentDashboardPortfolio(
+    dossiers, assets, [...quotes, quote(sold, after, 917.52)], after,
+  );
   const cards = new Map();
   currentPatrimony.setDashboardText = (id, value) => cards.set(id, value);
   currentPatrimony.renderDashboardValues({ cc, portfolio, revolut });
   assert.equal(cards.get("dashboard-portfolio-value"), "177707.79");
   assert.equal(cards.get("dashboard-fineco-value"), "219797.16");
   assert.equal(cards.get("dashboard-cc-value"), "42089.37");
+  assert.equal(cards.get("dashboard-portfolio-date"), closure);
+  assert.equal(cards.get("dashboard-fineco-date"), closure);
 });
 
 test("Patrimonio keeps April observations and carries dossier totals through partial saves", () => {
@@ -241,6 +245,7 @@ test("current portfolio distinguishes full liquidation from missing quotes and k
     closure,
   );
   assert.equal(withHidden.figli, 0);
+  assert.equal(withHidden.date, null);
 });
 
 test("each closure uses its own date and a later registry entry does not invalidate earlier points", () => {

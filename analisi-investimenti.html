@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <title>Analisi investimenti - Personal Economy</title>
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="stylesheet" href="css/styles.css?v=20261003-search-integrated-cleanup-1">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/app.js?v=20261130-analysis-1" defer></script>
+    <link rel="stylesheet" href="css/analisi-investimenti.css?v=20261130-full-width">
+    <script src="js/analisi-investimenti.js" defer></script>
+  </head>
+  <body>
+    <div id="navbar-root"></div>
+
+<main id="analisi-investimenti-page" class="app">
+<header><h1>Analisi investimenti</h1><p id="analysis-status" role="status">Caricamento investimenti…</p></header>
+<div id="analysis-content" hidden>
+<nav aria-label="Vista del rendimento" id="views"></nav>
+<nav aria-label="Filtro per protezione" id="filters"></nav>
+<p class="mode-description" id="description" aria-live="polite"></p>
+<p class="mode-description">Il risultato con dividendi netti compare sulla seconda riga solo quando cambia. Ordinamento per importo con dividendi.</p>
+<p class="scroll-hint">Scorri la tabella in orizzontale per vedere tutte le colonne.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabella investimenti Fineco">
+<table aria-label="Analisi investimenti">
+<colgroup>
+<col class="title-column">
+<col class="money-columns" span="2">
+<col span="5">
+<col class="protection-column">
+</colgroup>
+<thead><tr id="head"></tr></thead>
+<tbody id="positions"></tbody>
+<tfoot><tr id="totals"></tr></tfoot>
+</table>
+</div>
+<noscript>Attiva JavaScript per visualizzare e ordinare la tabella.</noscript>
+<section class="closed" aria-labelledby="closed-title">
+<h2 id="closed-title">Movimenti delle posizioni chiuse</h2>
+<p>Storico degli accrediti, separato dai totali delle posizioni aperte.</p>
+<div class="closed-grid" id="closed-movements"></div>
+</section>
+<details><summary>Date e metodo di calcolo</summary>
+<p>Per 12, 6, 3 e 1 mese si usa l’ultima rilevazione disponibile entro la rispettiva data di riferimento. Le date effettive compaiono nelle intestazioni.</p>
+<p><strong>Rispetto al carico.</strong> Valore alla data meno carico in vigore alla stessa data, più i dividendi netti registrati dall’apertura fino a quel giorno. La percentuale usa il carico alla data.</p>
+<p><strong>Variazione del periodo.</strong> Valore all’ultima rilevazione meno valore iniziale, meno variazioni di carico, più i dividendi netti accreditati dopo la rilevazione iniziale. La percentuale usa il valore iniziale. La variazione del carico è usata come stima dei flussi di capitale.</p>
+<p>La colonna Oggi mostra il risultato rispetto al carico in entrambe le viste. I totali percentuali usano la somma delle basi delle posizioni con storico disponibile. Le colonne di rendimento si ordinano per importo in euro.</p>
+</details>
+</div>
+</main>
+</body>
+</html>

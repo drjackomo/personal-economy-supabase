@@ -497,7 +497,7 @@ async function loadNavbar() {
   if (!navbarRoot) return;
 
   try {
-    const response = await fetch("partials/navbar.html?v=20261003-search-integrated-cleanup-1", { cache: "no-cache" });
+    const response = await fetch("partials/navbar.html?v=20261130-analysis-1", { cache: "no-cache" });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
@@ -753,6 +753,9 @@ async function initAuthenticatedApp(user) {
   if (tagsPageRoot) initTagsPage();
   if (document.getElementById("contanti-page")) initContantiPage(supabaseClient);
   addAuthLogoutToNavbar(user);
+  if (document.getElementById("analisi-investimenti-page")) {
+    loadInvestmentAnalysis(fetchDashboardPagedRows);
+  }
 
   if (loadButton && statusElement && outputElement) {
     if (hasCredentials) {
@@ -1103,19 +1106,22 @@ function buildCurrentDashboardPortfolio(dossiers, assets, quotes, today) {
   const activeDossiers = dossiers.filter(dossier => dossier.is_closed !== true);
   let jack = 0;
   let figli = 0;
+  let date = null;
   for (const dossier of activeDossiers) {
+    if (dossier.visible !== true || !["ADULT", "CHILD"].includes(dossier.type)) continue;
     const accountId = normalizeTitoliId(dossier.account_id);
     const positions = positionsByDossier.get(accountId);
-    const value = positions ? valueInvestmentPositions(accountId, positions, quotesByPosition, today, true) : null;
-    const cents = value === null ? NaN : Math.round(value * 100);
-    if (dossier.visible !== true) continue;
+    const valuation = positions ? valueInvestmentPositions(accountId, positions, quotesByPosition, today, true) : null;
+    const cents = valuation ? Math.round(valuation.value * 100) : NaN;
+    date = getMostRecentDate(date, valuation?.quoteDate);
     if (dossier.type === "ADULT") jack += cents;
     if (dossier.type === "CHILD") figli += cents;
   }
 
+  const hasData = dossiers.length > 0 && Number.isFinite(jack) && Number.isFinite(figli);
   return {
-    date: today,
-    hasData: dossiers.length > 0 && Number.isFinite(jack) && Number.isFinite(figli),
+    date: hasData ? date : null,
+    hasData,
     jack: jack / 100,
     figli: figli / 100,
   };
@@ -3651,6 +3657,7 @@ function indexInvestmentPositions(assets, portfolioSnapshots) {
 
 function valueInvestmentPositions(accountId, positions, quotesByPosition, date, current) {
   let cents = 0;
+  let quoteDate = null;
   for (const [isin, position] of positions) {
     const closed = current ? position.is_closed === true : isPortfolioPositionClosedAt(position, date);
     if (closed) continue;
@@ -3660,8 +3667,9 @@ function valueInvestmentPositions(accountId, positions, quotesByPosition, date, 
     if (!latest && !current && position.registeredDate > date) continue;
     if (!latest) return null;
     cents += Math.round(latest.value * 100);
+    if (!quoteDate || latest.date > quoteDate) quoteDate = latest.date;
   }
-  return cents / 100;
+  return { value: cents / 100, quoteDate };
 }
 
 function buildClosureAwareInvestmentSnapshots(savedSnapshots, assets, portfolioSnapshots, today) {
@@ -3705,8 +3713,8 @@ function buildClosureAwareInvestmentSnapshots(savedSnapshots, assets, portfolioS
       if (firstSavedDate <= date && !preservedKeys.has(getTitoliSeriesKey(accountId, date))) dates.add(date);
     }
     for (const date of dates) {
-      const value = valueInvestmentPositions(accountId, positions, quotesByPosition, date, date === today);
-      reconstructed.push({ account_id: accountId, snapshot_date: date, value });
+      const valuation = valueInvestmentPositions(accountId, positions, quotesByPosition, date, date === today);
+      reconstructed.push({ account_id: accountId, snapshot_date: date, value: valuation?.value ?? null });
     }
   }
 
